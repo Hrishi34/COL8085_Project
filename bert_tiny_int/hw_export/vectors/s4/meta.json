@@ -1,0 +1,54 @@
+{
+ "val_index": 676,
+ "n": 32,
+ "label": 0,
+ "sentence": "well-nigh unendurable ... though the picture strains to become cinematic poetry , it remains depressingly prosaic and dull . ",
+ "ids": [
+  101,
+  2092,
+  1011,
+  9152,
+  5603,
+  16655,
+  4859,
+  23086,
+  1012,
+  1012,
+  1012,
+  2295,
+  1996,
+  3861,
+  18859,
+  2000,
+  2468,
+  21014,
+  4623,
+  1010,
+  2009,
+  3464,
+  2139,
+  24128,
+  2135,
+  4013,
+  15816,
+  2278,
+  1998,
+  10634,
+  1012,
+  102
+ ],
+ "int_pred": 0,
+ "fp32_pred": 0,
+ "logits_int": [
+  13041,
+  -10956
+ ],
+ "logits_real": [
+  2.1037,
+  -1.7673
+ ],
+ "fp32_logits": [
+  2.1384,
+  -1.8029
+ ]
+}

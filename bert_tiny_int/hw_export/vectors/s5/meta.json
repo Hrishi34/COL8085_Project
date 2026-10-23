@@ -1,0 +1,48 @@
+{
+ "val_index": 548,
+ "n": 26,
+ "label": 0,
+ "sentence": "i 've always dreamed of attending cannes , but after seeing this film , it 's not that big a deal . ",
+ "ids": [
+  101,
+  1045,
+  1005,
+  2310,
+  2467,
+  13830,
+  1997,
+  7052,
+  14775,
+  1010,
+  2021,
+  2044,
+  3773,
+  2023,
+  2143,
+  1010,
+  2009,
+  1005,
+  1055,
+  2025,
+  2008,
+  2502,
+  1037,
+  3066,
+  1012,
+  102
+ ],
+ "int_pred": 1,
+ "fp32_pred": 1,
+ "logits_int": [
+  -7015,
+  7633
+ ],
+ "logits_real": [
+  -1.1316,
+  1.2313
+ ],
+ "fp32_logits": [
+  -1.0629,
+  1.1809
+ ]
+}

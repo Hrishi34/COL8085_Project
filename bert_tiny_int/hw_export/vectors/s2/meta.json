@@ -1,0 +1,47 @@
+{
+ "val_index": 404,
+ "n": 25,
+ "label": 1,
+ "sentence": "zhang ... has done an amazing job of getting realistic performances from his mainly nonprofessional cast . ",
+ "ids": [
+  101,
+  9327,
+  1012,
+  1012,
+  1012,
+  2038,
+  2589,
+  2019,
+  6429,
+  3105,
+  1997,
+  2893,
+  12689,
+  4616,
+  2013,
+  2010,
+  3701,
+  2512,
+  21572,
+  7959,
+  28231,
+  2389,
+  3459,
+  1012,
+  102
+ ],
+ "int_pred": 1,
+ "fp32_pred": 1,
+ "logits_int": [
+  -15646,
+  14669
+ ],
+ "logits_real": [
+  -2.5239,
+  2.3663
+ ],
+ "fp32_logits": [
+  -2.5329,
+  2.3775
+ ]
+}

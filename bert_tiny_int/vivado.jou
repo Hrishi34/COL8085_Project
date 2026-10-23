@@ -1,0 +1,17 @@
+#-----------------------------------------------------------
+# Vivado v2023.1 (64-bit)
+# SW Build 3865809 on Sun May  7 15:04:56 MDT 2023
+# IP Build 3864474 on Sun May  7 20:36:21 MDT 2023
+# SharedData Build 3865790 on Sun May 07 13:33:03 MDT 2023
+# Start of session at: Tue Oct 20 14:53:47 2026
+# Process ID: 546124
+# Current directory: /home/hrishi/Documents/IITD/Sem3/HWDesign/Project/bert_tiny_int
+# Command line: vivado
+# Log file: /home/hrishi/Documents/IITD/Sem3/HWDesign/Project/bert_tiny_int/vivado.log
+# Journal file: /home/hrishi/Documents/IITD/Sem3/HWDesign/Project/bert_tiny_int/vivado.jou
+# Running On: coecsia2, OS: Linux, CPU Frequency: 800.000 MHz, CPU Physical cores: 8, Host memory: 16463 MB
+#-----------------------------------------------------------
+start_gui
+open_project /home/hrishi/Documents/IITD/Sem3/HWDesign/learnverilog/scratchpad/scratchpad.xpr
+open_project /home/hrishi/Documents/IITD/Sem3/HWDesign/Assign2/assign_2/assign_2.xpr
+update_compile_order -fileset sources_1

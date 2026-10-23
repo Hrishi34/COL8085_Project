@@ -1,0 +1,9 @@
+bert_tiny_prj/
+bert-tiny-sst2-version1.zip
+tiny_cnn_u250/
+hls/proj/
+hls/vivado.jou
+hls/vivado.log
+hls/vitis_hls.log
+bert_tiny_int/__pycache__
+vitis_hls.log

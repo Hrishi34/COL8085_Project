@@ -1,0 +1,554 @@
+{
+ "emb_word": {
+  "file": "weights/emb_word.mem",
+  "shape": [
+   30522,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "word embedding int8 [30522][128]"
+ },
+ "emb_pos": {
+  "file": "weights/emb_pos.mem",
+  "shape": [
+   512,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "position embedding int8 [512][128]"
+ },
+ "emb_type": {
+  "file": "weights/emb_type.mem",
+  "shape": [
+   2,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "token-type embedding int8 [2][128]"
+ },
+ "emb_m": {
+  "file": "weights/emb_m.mem",
+  "shape": [
+   3
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "multipliers [word,pos,type] onto the INT16 sum grid (24-bit UNSIGNED)"
+ },
+ "emb_ln_mc": {
+  "file": "weights/emb_ln_mc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 16,
+  "signed": true,
+  "desc": "embedding LayerNorm per-channel gamma multiplier (signed 16)"
+ },
+ "emb_ln_bc": {
+  "file": "weights/emb_ln_bc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 28,
+  "signed": true,
+  "desc": "embedding LayerNorm per-channel beta term (signed 28)"
+ },
+ "l0_q_w": {
+  "file": "weights/l0_q_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 query weights int8, row-major [out][in]"
+ },
+ "l0_q_b": {
+  "file": "weights/l0_q_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 query bias on accumulator grid"
+ },
+ "l0_q_m": {
+  "file": "weights/l0_q_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 query per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_k_w": {
+  "file": "weights/l0_k_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 key weights int8, row-major [out][in]"
+ },
+ "l0_k_b": {
+  "file": "weights/l0_k_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 key bias on accumulator grid"
+ },
+ "l0_k_m": {
+  "file": "weights/l0_k_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 key per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_v_w": {
+  "file": "weights/l0_v_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 value weights int8, row-major [out][in]"
+ },
+ "l0_v_b": {
+  "file": "weights/l0_v_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 value bias on accumulator grid"
+ },
+ "l0_v_m": {
+  "file": "weights/l0_v_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 value per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_o_w": {
+  "file": "weights/l0_o_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 attn out proj weights int8, row-major [out][in]"
+ },
+ "l0_o_b": {
+  "file": "weights/l0_o_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 attn out proj bias on accumulator grid"
+ },
+ "l0_o_m": {
+  "file": "weights/l0_o_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 attn out proj per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_f1_w": {
+  "file": "weights/l0_f1_w.mem",
+  "shape": [
+   512,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 ffn1 weights int8, row-major [out][in]"
+ },
+ "l0_f1_b": {
+  "file": "weights/l0_f1_b.mem",
+  "shape": [
+   512
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 ffn1 bias on accumulator grid"
+ },
+ "l0_f1_m": {
+  "file": "weights/l0_f1_m.mem",
+  "shape": [
+   512
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 ffn1 per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_f2_w": {
+  "file": "weights/l0_f2_w.mem",
+  "shape": [
+   128,
+   512
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 ffn2 weights int8, row-major [out][in]"
+ },
+ "l0_f2_b": {
+  "file": "weights/l0_f2_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer0 ffn2 bias on accumulator grid"
+ },
+ "l0_f2_m": {
+  "file": "weights/l0_f2_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer0 ffn2 per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l0_ln1_mc": {
+  "file": "weights/l0_ln1_mc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 16,
+  "signed": true,
+  "desc": "layer0 LN1 per-channel gamma multiplier (signed 16)"
+ },
+ "l0_ln1_bc": {
+  "file": "weights/l0_ln1_bc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 28,
+  "signed": true,
+  "desc": "layer0 LN1 per-channel beta term (signed 28)"
+ },
+ "l0_ln2_mc": {
+  "file": "weights/l0_ln2_mc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 16,
+  "signed": true,
+  "desc": "layer0 LN2 per-channel gamma multiplier (signed 16)"
+ },
+ "l0_ln2_bc": {
+  "file": "weights/l0_ln2_bc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 27,
+  "signed": true,
+  "desc": "layer0 LN2 per-channel beta term (signed 27)"
+ },
+ "l0_gelu_lut": {
+  "file": "weights/l0_gelu_lut.mem",
+  "shape": [
+   255
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer0 GELU lut, index = ffn1_out + 127"
+ },
+ "l1_q_w": {
+  "file": "weights/l1_q_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 query weights int8, row-major [out][in]"
+ },
+ "l1_q_b": {
+  "file": "weights/l1_q_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 query bias on accumulator grid"
+ },
+ "l1_q_m": {
+  "file": "weights/l1_q_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 query per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_k_w": {
+  "file": "weights/l1_k_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 key weights int8, row-major [out][in]"
+ },
+ "l1_k_b": {
+  "file": "weights/l1_k_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 key bias on accumulator grid"
+ },
+ "l1_k_m": {
+  "file": "weights/l1_k_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 key per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_v_w": {
+  "file": "weights/l1_v_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 value weights int8, row-major [out][in]"
+ },
+ "l1_v_b": {
+  "file": "weights/l1_v_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 value bias on accumulator grid"
+ },
+ "l1_v_m": {
+  "file": "weights/l1_v_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 value per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_o_w": {
+  "file": "weights/l1_o_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 attn out proj weights int8, row-major [out][in]"
+ },
+ "l1_o_b": {
+  "file": "weights/l1_o_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 attn out proj bias on accumulator grid"
+ },
+ "l1_o_m": {
+  "file": "weights/l1_o_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 attn out proj per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_f1_w": {
+  "file": "weights/l1_f1_w.mem",
+  "shape": [
+   512,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 ffn1 weights int8, row-major [out][in]"
+ },
+ "l1_f1_b": {
+  "file": "weights/l1_f1_b.mem",
+  "shape": [
+   512
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 ffn1 bias on accumulator grid"
+ },
+ "l1_f1_m": {
+  "file": "weights/l1_f1_m.mem",
+  "shape": [
+   512
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 ffn1 per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_f2_w": {
+  "file": "weights/l1_f2_w.mem",
+  "shape": [
+   128,
+   512
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 ffn2 weights int8, row-major [out][in]"
+ },
+ "l1_f2_b": {
+  "file": "weights/l1_f2_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "layer1 ffn2 bias on accumulator grid"
+ },
+ "l1_f2_m": {
+  "file": "weights/l1_f2_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "layer1 ffn2 per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "l1_ln1_mc": {
+  "file": "weights/l1_ln1_mc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 16,
+  "signed": true,
+  "desc": "layer1 LN1 per-channel gamma multiplier (signed 16)"
+ },
+ "l1_ln1_bc": {
+  "file": "weights/l1_ln1_bc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 28,
+  "signed": true,
+  "desc": "layer1 LN1 per-channel beta term (signed 28)"
+ },
+ "l1_ln2_mc": {
+  "file": "weights/l1_ln2_mc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 16,
+  "signed": true,
+  "desc": "layer1 LN2 per-channel gamma multiplier (signed 16)"
+ },
+ "l1_ln2_bc": {
+  "file": "weights/l1_ln2_bc.mem",
+  "shape": [
+   128
+  ],
+  "bits": 26,
+  "signed": true,
+  "desc": "layer1 LN2 per-channel beta term (signed 26)"
+ },
+ "l1_gelu_lut": {
+  "file": "weights/l1_gelu_lut.mem",
+  "shape": [
+   255
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "layer1 GELU lut, index = ffn1_out + 127"
+ },
+ "pool_w": {
+  "file": "weights/pool_w.mem",
+  "shape": [
+   128,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "pooler dense weights int8, row-major [out][in]"
+ },
+ "pool_b": {
+  "file": "weights/pool_b.mem",
+  "shape": [
+   128
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "pooler dense bias on accumulator grid"
+ },
+ "pool_m": {
+  "file": "weights/pool_m.mem",
+  "shape": [
+   128
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "pooler dense per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "tanh_lut": {
+  "file": "weights/tanh_lut.mem",
+  "shape": [
+   255
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "pooler tanh lut, index = pool_pre + 127"
+ },
+ "cls_w": {
+  "file": "weights/cls_w.mem",
+  "shape": [
+   2,
+   128
+  ],
+  "bits": 8,
+  "signed": true,
+  "desc": "classifier weights int8, row-major [out][in]"
+ },
+ "cls_b": {
+  "file": "weights/cls_b.mem",
+  "shape": [
+   2
+  ],
+  "bits": 32,
+  "signed": true,
+  "desc": "classifier bias on accumulator grid"
+ },
+ "cls_m": {
+  "file": "weights/cls_m.mem",
+  "shape": [
+   2
+  ],
+  "bits": 24,
+  "signed": false,
+  "desc": "classifier per-output-channel rescale multiplier M (24-bit UNSIGNED)"
+ },
+ "_vectors": {
+  "dir": "vectors/sN",
+  "note": "flat row-major dumps of every stage; tokens in ids.mem (16-bit); probs unsigned 8-bit, others signed two's complement"
+ }
+}
