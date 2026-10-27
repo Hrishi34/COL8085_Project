@@ -28,9 +28,12 @@ def gen_header(export, hls):
         cnt = int(np.prod(e["shape"]))
         if t == 1:
             assert e["bits"] <= 32 and (e["signed"] or e["bits"] <= 31), f"{name} does not fit int32"
+        if name.endswith("_w"):
+            off[0] = (off[0] + 7) // 8 * 8   # weight matrices start on an 8-byte boundary (read as 64-bit words)
         offs[name] = off[t]
         entries.append((name, e["file"], t, off[t], cnt, e["bits"], int(e["signed"])))
         off[t] += cnt
+    off[0] = (off[0] + 7) // 8 * 8           # w8 size is a whole number of 64-bit words
 
     lin = lambda n: f"{{{offs[n + '_w']}, {offs[n + '_b']}, {offs[n + '_m']}, {par[n + '_SH']}}}"
     ln = lambda n: f"{{{offs[n + '_mc']}, {offs[n + '_bc']}, {par[n + '_SH']}}}"

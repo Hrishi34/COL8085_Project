@@ -36,13 +36,20 @@ int main(int argc, char **argv) {
   }
 
   // ---- load weights into the two memories ----
+  static_assert(BERT_W8_SIZE % 8 == 0, "bert_layout.h is out of date: rerun bert_tiny_int/gen_hls_files.py");
   std::vector<int8_t> w8(BERT_W8_SIZE);
+  const uint64_t *w64 = (const uint64_t *)w8.data();   // the same memory seen as 64-bit words (the weight port)
   std::vector<int32_t> p32(BERT_P32_SIZE);
   std::vector<int64_t> tmp;
   for (int i = 0; i < LAYOUT_COUNT; i++) {
     const LayoutEntry &e = LAYOUT[i];
     if (!read_mem(root + "/" + e.file, e.bits, e.is_signed, tmp) || (long)tmp.size() != e.count) {
       std::printf("FAIL: cannot load %s (%zu values, expected %ld)\n", e.file, tmp.size(), e.count);
+      return 1;
+    }
+    const std::string nm = e.name;
+    if (e.target == 0 && nm.compare(nm.size() - 2, 2, "_w") == 0 && e.off % 8 != 0) {
+      std::printf("FAIL: weight matrix %s starts at byte %ld, not a multiple of 8: rerun gen_hls_files.py\n", e.name, e.off);
       return 1;
     }
     for (long k = 0; k < e.count; k++) {
@@ -65,7 +72,7 @@ int main(int argc, char **argv) {
     }
     int16_t tok[N_MAX] = {0}, logits[2] = {0, 0};
     for (size_t j = 0; j < ids.size(); j++) tok[j] = (int16_t)ids[j];
-    bert_tiny(tok, (int)ids.size(), w8.data(), p32.data(), logits);
+    bert_tiny(tok, (int)ids.size(), w8.data(), w64, p32.data(), logits);
     const bool ok1 = logits[0] == expect[0] && logits[1] == expect[1];
     std::printf("single sentence s%d: n=%zu logits=[%d, %d] expected=[%d, %d]\n", s, ids.size(), logits[0], logits[1],
                 (int)expect[0], (int)expect[1]);
@@ -93,7 +100,7 @@ int main(int argc, char **argv) {
     if (!read_mem(dir + "/ids.mem", 16, false, ids)) break;
     int16_t tok[N_MAX] = {0}, logits[2];
     for (size_t j = 0; j < ids.size(); j++) tok[j] = (int16_t)ids[j];
-    bert_tiny(tok, (int)ids.size(), w8.data(), p32.data(), logits);
+    bert_tiny(tok, (int)ids.size(), w8.data(), w64, p32.data(), logits);
     int stage_bad = 0;
     for (size_t k = 0; k < stages.size(); k++) {
       std::ifstream probe((dir + "/" + stages[k] + ".mem").c_str());
@@ -132,7 +139,7 @@ int main(int argc, char **argv) {
     }
     int e0, e1;
     ss >> e0 >> e1;
-    bert_tiny(tok, n, w8.data(), p32.data(), logits);
+    bert_tiny(tok, n, w8.data(), w64, p32.data(), logits);
     total++;
     if (logits[0] != e0 || logits[1] != e1) {
       if (mism++ < 5) std::printf("  sentence %d: got [%d,%d] expected [%d,%d]\n", idx, logits[0], logits[1], e0, e1);
