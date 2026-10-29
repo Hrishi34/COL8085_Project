@@ -1,11 +1,9 @@
-// See bert_tiny.h. Every function below corresponds to one row of bert_tiny_int/SPEC.md.
 #include "bert_tiny.h"
 #include "bert_layout.h"
 
-// ---------------------------------------------------------------------------------------------
-// debug taps: copy intermediate tensors out so the testbench can compare stage by stage.
-// Compiled out for synthesis (__SYNTHESIS__ is defined by Vitis HLS then).
 #ifndef __SYNTHESIS__
+#include <cstdio>
+// Debug taps for C-sim stage verification
 std::map<std::string, std::vector<int32_t> > g_taps;
 template <typename T, int C>
 static void tap2(const std::string &name, const T (*a)[C], int rows) {
@@ -21,43 +19,46 @@ static void tap2(const std::string &name, const T (*a)[C], int rows) {
 #define LAYER_PREFIX(l)
 #endif
 
-// ---------------------------------------------------------------------------------------------
-// rescale: out = clamp((acc*M + 2^(SH-1)) >> SH, lo, hi).
+// Fixed-point requantize and clamp
 static inline int64_t clamp64(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline int64_t rq(int64_t acc, int64_t M, int SH, int64_t lo, int64_t hi) {
 #pragma HLS INLINE
   return clamp64((acc * M + ((int64_t)1 << (SH - 1))) >> SH, lo, hi);
 }
 
-// dense layer: y = rq(x*W^T + b), W row-major [OUT][K], per-output-channel multiplier M[o]
+#define LANES 32
+
+// Dense layer: y = rq(x * W^T + b)
 template <int K, int OUT, typename TO>
-static void dense(const int8_t x[N_MAX][K], int rows, const int8_t *W, const int32_t *b, const int32_t *M,
+static void dense(const int8_t x[N_MAX][K], int rows, const uint64_t *W, const int32_t *b, const int32_t *M,
                   int SH, int lo, int hi, TO y[N_MAX][OUT]) {
 #pragma HLS INLINE off
+  static_assert(LANES % 8 == 0 && K % LANES == 0, "LANES must be a multiple of 8 and divide K");
   int8_t w_row[K];
-#pragma HLS ARRAY_PARTITION variable = w_row cyclic factor = 8 dim = 1
+#pragma HLS ARRAY_PARTITION variable = w_row cyclic factor = 32 dim = 1
 
   for (int o = 0; o < OUT; o++) {
     int32_t b_o = b[o];
     int32_t m_o = M[o];
-    for (int k = 0; k < K; k++) {
+    for (int j = 0; j < K / 8; j++) {
 #pragma HLS PIPELINE II = 1
-      w_row[k] = W[o * K + k];
+      const uint64_t word = W[o * (K / 8) + j];
+      for (int l = 0; l < 8; l++) w_row[j * 8 + l] = (int8_t)(word >> (8 * l));
     }
-    for (int i = 0; i < rows; i++) {
-#pragma HLS LOOP_TRIPCOUNT min = 1 max = 64 avg = 25
-      int32_t acc = b_o;
-      for (int k = 0; k < K; k++) {
+    int32_t acc = 0;
+    for (int t = 0; t < rows * (K / LANES); t++) {
+#pragma HLS LOOP_TRIPCOUNT min = K / 32 max = 64 * (K / 32) avg = 25 * (K / 32)
 #pragma HLS PIPELINE II = 1
-#pragma HLS UNROLL factor = 8
-        acc += (int32_t)x[i][k] * (int32_t)w_row[k];
-      }
-      y[i][o] = (TO)rq(acc, m_o, SH, lo, hi);
+      const int i = t / (K / LANES), kk = t % (K / LANES);
+      int32_t s = (kk == 0) ? b_o : acc;
+      for (int l = 0; l < LANES; l++) s += (int32_t)x[i][kk * LANES + l] * (int32_t)w_row[kk * LANES + l];
+      acc = s;
+      if (kk == K / LANES - 1) y[i][o] = (TO)rq(acc, m_o, SH, lo, hi);
     }
   }
 }
 
-// exact floor(sqrt(v)), one result bit per step (v < 2^42)
+// Integer floor(sqrt(v))
 static int64_t isqrt(int64_t v) {
 #pragma HLS INLINE
   int64_t r = 0;
@@ -69,7 +70,7 @@ static int64_t isqrt(int64_t v) {
   return r;
 }
 
-// LayerNorm over HID values per row: INT16 in, INT8 out
+// Row-wise LayerNorm (INT16 -> INT8)
 static void layernorm(const int16_t x[N_MAX][HID], int rows, const int32_t *Mc, const int32_t *Bc, int SH,
                       int8_t out[N_MAX][HID]) {
 #pragma HLS INLINE off
@@ -104,7 +105,7 @@ static void layernorm(const int16_t x[N_MAX][HID], int rows, const int32_t *Mc, 
   }
 }
 
-// integer softmax of one row of n INT16 scores -> unsigned 8-bit probabilities (value P/256)
+// Row-wise integer Softmax (INT16 -> UINT8)
 static void softmax_row(const int16_t *sc, int n, int LN2, int B, int C, uint8_t *P) {
 #pragma HLS INLINE off
   int32_t mx = sc[0];
@@ -134,7 +135,7 @@ static void softmax_row(const int16_t *sc, int n, int LN2, int B, int C, uint8_t
   }
 }
 
-// multi-head self attention: ctx = softmax(q k^T / 8) v, heads of HDIM dims side by side
+// Multi-head self-attention
 static void attention(int l, const int8_t q[N_MAX][HID], const int8_t k[N_MAX][HID], const int8_t v[N_MAX][HID],
                       int n, const LayerCfg &c, int8_t ctx[N_MAX][HID]) {
 #pragma HLS INLINE off
@@ -161,14 +162,17 @@ static void attention(int l, const int8_t q[N_MAX][HID], const int8_t k[N_MAX][H
         sc[j] = (int16_t)rq(acc, c.score.M, c.score.SH, -32767, 32767);
       }
       softmax_row(sc, n, c.sm_ln2, c.sm_b, c.sm_c, P);
-      for (int d = 0; d < HDIM; d++) {
-        int32_t acc = 0;
-        for (int j = 0; j < n; j++) {
+
+      int32_t acc[HDIM];
+#pragma HLS ARRAY_PARTITION variable = acc complete
+      for (int j = 0; j < n; j++) {
 #pragma HLS LOOP_TRIPCOUNT min = 1 max = 64 avg = 25
 #pragma HLS PIPELINE II = 1
-          acc += (int32_t)P[j] * (int32_t)v[j][hd * HDIM + d];
-        }
-        ctx[i][hd * HDIM + d] = (int8_t)rq(acc, c.pv.M, c.pv.SH, -127, 127);
+        for (int d = 0; d < HDIM; d++) acc[d] = (j == 0 ? 0 : acc[d]) + (int32_t)P[j] * (int32_t)v[j][hd * HDIM + d];
+      }
+      for (int d = 0; d < HDIM; d++) {
+#pragma HLS PIPELINE II = 1
+        ctx[i][hd * HDIM + d] = (int8_t)rq(acc[d], c.pv.M, c.pv.SH, -127, 127);
       }
 #ifndef __SYNTHESIS__
       for (int j = 0; j < n; j++) {
@@ -180,7 +184,7 @@ static void attention(int l, const int8_t q[N_MAX][HID], const int8_t k[N_MAX][H
   }
 }
 
-// residual: res = clamp16( rq_noclamp(skip) + y ), skip is INT8 on its own grid, y already INT16
+// Residual connection with skip rescale
 static void residual(const int8_t skip[N_MAX][HID], const int16_t y[N_MAX][HID], int n, const RqCfg &r,
                      int16_t res[N_MAX][HID]) {
 #pragma HLS INLINE off
@@ -195,9 +199,9 @@ static void residual(const int8_t skip[N_MAX][HID], const int16_t y[N_MAX][HID],
   }
 }
 
-// one encoder layer; h is input and output (INT8, n rows)
-static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, const int32_t *p32,
-                          int8_t h[N_MAX][HID]) {
+// Transformer encoder layer
+static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, const uint64_t *w64,
+                          const int32_t *p32, int8_t h[N_MAX][HID]) {
 #pragma HLS INLINE off
   static int8_t q[N_MAX][HID], k[N_MAX][HID], v[N_MAX][HID], ctx[N_MAX][HID], a[N_MAX][HID];
   static int8_t u[N_MAX][FFN], g[N_MAX][FFN];
@@ -205,32 +209,32 @@ static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, con
 
 #pragma HLS ARRAY_PARTITION variable = q cyclic factor = 8 dim = 2
 #pragma HLS ARRAY_PARTITION variable = k cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = v cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = ctx cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = a cyclic factor = 8 dim = 2
+#pragma HLS ARRAY_PARTITION variable = v cyclic factor = 64 dim = 2
+#pragma HLS ARRAY_PARTITION variable = ctx cyclic factor = 32 dim = 2
+#pragma HLS ARRAY_PARTITION variable = a cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = u cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = g cyclic factor = 8 dim = 2
+#pragma HLS ARRAY_PARTITION variable = g cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = y cyclic factor = 8 dim = 2
 #pragma HLS ARRAY_PARTITION variable = res cyclic factor = 8 dim = 2
 
 #ifndef __SYNTHESIS__
   LAYER_PREFIX(l);
 #endif
-  dense<HID, HID, int8_t>(h, n, w8 + c.q.w, p32 + c.q.b, p32 + c.q.m, c.q.SH, -127, 127, q);
-  dense<HID, HID, int8_t>(h, n, w8 + c.k.w, p32 + c.k.b, p32 + c.k.m, c.k.SH, -127, 127, k);
-  dense<HID, HID, int8_t>(h, n, w8 + c.v.w, p32 + c.v.b, p32 + c.v.m, c.v.SH, -127, 127, v);
+  dense<HID, HID, int8_t>(h, n, w64 + c.q.w / 8, p32 + c.q.b, p32 + c.q.m, c.q.SH, -127, 127, q);
+  dense<HID, HID, int8_t>(h, n, w64 + c.k.w / 8, p32 + c.k.b, p32 + c.k.m, c.k.SH, -127, 127, k);
+  dense<HID, HID, int8_t>(h, n, w64 + c.v.w / 8, p32 + c.v.b, p32 + c.v.m, c.v.SH, -127, 127, v);
   TAP2(pre + "q", q, n);
   TAP2(pre + "k", k, n);
   TAP2(pre + "v", v, n);
   attention(l, q, k, v, n, c, ctx);
   TAP2(pre + "ctx", ctx, n);
-  dense<HID, HID, int16_t>(ctx, n, w8 + c.o.w, p32 + c.o.b, p32 + c.o.m, c.o.SH, -32767, 32767, y);
+  dense<HID, HID, int16_t>(ctx, n, w64 + c.o.w / 8, p32 + c.o.b, p32 + c.o.m, c.o.SH, -32767, 32767, y);
   TAP2(pre + "o", y, n);
   residual(h, y, n, c.res1_h, res);
   TAP2(pre + "res1", res, n);
   layernorm(res, n, p32 + c.ln1.mc, p32 + c.ln1.bc, c.ln1.SH, a);
   TAP2(pre + "ln1", a, n);
-  dense<HID, FFN, int8_t>(a, n, w8 + c.f1.w, p32 + c.f1.b, p32 + c.f1.m, c.f1.SH, -127, 127, u);
+  dense<HID, FFN, int8_t>(a, n, w64 + c.f1.w / 8, p32 + c.f1.b, p32 + c.f1.m, c.f1.SH, -127, 127, u);
   TAP2(pre + "ffn1", u, n);
   for (int i = 0; i < n; i++) {
 #pragma HLS LOOP_TRIPCOUNT min = 1 max = 64 avg = 25
@@ -240,7 +244,7 @@ static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, con
     }
   }
   TAP2(pre + "gelu", g, n);
-  dense<FFN, HID, int16_t>(g, n, w8 + c.f2.w, p32 + c.f2.b, p32 + c.f2.m, c.f2.SH, -32767, 32767, y);
+  dense<FFN, HID, int16_t>(g, n, w64 + c.f2.w / 8, p32 + c.f2.b, p32 + c.f2.m, c.f2.SH, -32767, 32767, y);
   TAP2(pre + "ffn2", y, n);
   residual(a, y, n, c.res2_a, res);
   TAP2(pre + "res2", res, n);
@@ -248,17 +252,18 @@ static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, con
   TAP2(pre + "ln2", h, n);
 }
 
-// ---------------------------------------------------------------------------------------------
-void bert_tiny(const int16_t token_ids[N_MAX], int n, const int8_t *w8, const int32_t *p32,
+// Top-level BERT-Tiny accelerator
+void bert_tiny(const int16_t token_ids[N_MAX], int n, const int8_t *w8, const uint64_t *w64, const int32_t *p32,
                int16_t logits[2]) {
-#pragma HLS INTERFACE m_axi port = w8 offset = slave bundle = gmem0 max_widen_bitwidth = 64
-#pragma HLS INTERFACE m_axi port = p32 offset = slave bundle = gmem1 max_widen_bitwidth = 64
+#pragma HLS INTERFACE m_axi port = w8 offset = slave bundle = gmem0 max_widen_bitwidth = 64 depth = 4383232
+#pragma HLS INTERFACE m_axi port = w64 offset = slave bundle = gmem2 depth = 547904
+#pragma HLS INTERFACE m_axi port = p32 offset = slave bundle = gmem1 max_widen_bitwidth = 64 depth = 6151
   static int8_t h[N_MAX][HID];
   static int16_t x[N_MAX][HID];
-#pragma HLS ARRAY_PARTITION variable = h cyclic factor = 8 dim = 2
+#pragma HLS ARRAY_PARTITION variable = h cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = x cyclic factor = 8 dim = 2
 
-  // embeddings: word + position + token-type(0), each INT8 with its own scale, onto one INT16 grid
+  // Token + position + segment embeddings
   const int32_t M0 = p32[EMB_M + 0], M1 = p32[EMB_M + 1], M2 = p32[EMB_M + 2];
   for (int j = 0; j < n; j++) {
 #pragma HLS LOOP_TRIPCOUNT min = 1 max = 64 avg = 25
@@ -274,22 +279,26 @@ void bert_tiny(const int16_t token_ids[N_MAX], int n, const int8_t *w8, const in
   layernorm(x, n, p32 + EMB_LN.mc, p32 + EMB_LN.bc, EMB_LN.SH, h);
   TAP2("emb_out", h, n);
 
-  for (int l = 0; l < NLAYER; l++) encoder_layer(l, LAYER[l], n, w8, p32, h);
+  for (int l = 0; l < NLAYER; l++) encoder_layer(l, LAYER[l], n, w8, w64, p32, h);
 
-  // pooler on the [CLS] row only, tanh table, then the 2-way classifier
+  // Pooler and 2-class classifier on [CLS] token
   static int8_t pre[N_MAX][HID], t[N_MAX][HID];
   static int16_t lg[N_MAX][2];
 #pragma HLS ARRAY_PARTITION variable = pre cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = t cyclic factor = 8 dim = 2
-  dense<HID, HID, int8_t>(h, 1, w8 + POOL.w, p32 + POOL.b, p32 + POOL.m, POOL.SH, -127, 127, pre);
+#pragma HLS ARRAY_PARTITION variable = t cyclic factor = 32 dim = 2
+  dense<HID, HID, int8_t>(h, 1, w64 + POOL.w / 8, p32 + POOL.b, p32 + POOL.m, POOL.SH, -127, 127, pre);
   TAP2("pool_pre", pre, 1);
   for (int c = 0; c < HID; c++) {
 #pragma HLS PIPELINE II = 1
     t[0][c] = w8[TANH_LUT + pre[0][c] + 127];
   }
   TAP2("pool_out", t, 1);
-  dense<HID, 2, int16_t>(t, 1, w8 + CLS.w, p32 + CLS.b, p32 + CLS.m, CLS.SH, -32767, 32767, lg);
+  dense<HID, 2, int16_t>(t, 1, w64 + CLS.w / 8, p32 + CLS.b, p32 + CLS.m, CLS.SH, -32767, 32767, lg);
   TAP2("logits", lg, 1);
   logits[0] = lg[0][0];
   logits[1] = lg[0][1];
+
+#ifndef __SYNTHESIS__
+  std::printf("[bert_tiny] last logits = [%d, %d]\n", (int)logits[0], (int)logits[1]);
+#endif
 }
