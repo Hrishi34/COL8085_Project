@@ -1,23 +1,4 @@
-"""Bit-exact integer reference for BERT-tiny (SST-2), plus export of everything an RTL
-testbench needs.
-
-Usage: python -I int_ref.py --model-dir DIR --data-dir DIR --out-dir DIR
-
-Layout of this file
-  1. build_spec()  : the ONLY place floats are used. Turns calibrated scales into integers
-                     (multiplier M, shift SH), integer weights/biases and lookup tables.
-  2. IntBert       : integer-only inference (int64 tensors, no float ops). This is the
-                     reference the hardware has to match bit for bit.
-  3. py_forward()  : a second, deliberately slow implementation in plain Python ints,
-                     used to cross-check IntBert (a bug copied into RTL is the worst kind).
-  4. audit + export: widest value seen at every point, .mem files, params, test vectors.
-
-Conventions (these ARE the hardware spec)
-  * every rescale is   out = clamp( (acc*M + 2^(SH-1)) >> SH )   - round half up, >> is an
-    arithmetic shift (floor), M is an unsigned 24-bit multiplier, SH is a per-layer shift
-  * INT8 range is [-127,127] (never -128), INT16 range is [-32767,32767]
-  * sequence length n is variable (1..64); no padding, so no attention mask is needed
-"""
+"""Bit-exact integer reference and hardware export for BERT-tiny."""
 import argparse
 import json
 import math
@@ -35,19 +16,18 @@ from ptq import DT, EMB, H, HD, L, NH, rnd  # noqa: E402
 
 torch.set_grad_enabled(False)
 I64 = torch.int64
-MB = 24        # bits of the rescale multiplier M
-F_LN = 12      # fractional bits of the normalised value inside LayerNorm
-LN_MB = 16     # bits of the LayerNorm gamma multiplier
-RECIP = 40     # numerator bits of the softmax reciprocal (one divide per row)
-SM_OUT = 8     # softmax probability bits (unsigned, value p/256)
+MB = 24        # Rescale multiplier bits
+F_LN = 12      # LayerNorm fractional bits
+LN_MB = 16     # LayerNorm gamma multiplier bits
+RECIP = 40     # Softmax reciprocal numerator bits
+SM_OUT = 8     # Softmax probability bits
 N_MAX = 64
 
 
-# =============================================================== 1. build the spec (floats live here only)
+# 1. Build spec (Float operations)
 
 def pick(r, mb=MB):
-    """real multipliers r -> integers M (one per entry) and ONE shared shift SH so r ~= M/2^SH
-    and the largest M has exactly mb bits."""
+    """Convert real multipliers to integers and a shared shift."""
     r = np.atleast_1d(np.asarray(r, dtype=np.float64))
     _, e = math.frexp(float(r.max()))
     SH = mb - e
@@ -59,8 +39,7 @@ def pick(r, mb=MB):
 
 
 def lin_spec(sd, name, s_x, s_out):
-    """INT8 weights (per output channel scale), INT32 bias on the accumulator grid,
-    per-channel multiplier M_c that maps accumulator -> output grid s_out."""
+    """Calculate scales and biases for linear layers."""
     Wf, bf = sd[name + ".weight"], sd[name + ".bias"]
     s_w = torch.clamp(Wf.abs().amax(dim=1) / 127, min=1e-12)
     Wi = torch.clamp(rnd(Wf / s_w[:, None]), -127, 127).to(I64)
@@ -87,7 +66,7 @@ def softmax_spec(soft_log2):
 
 
 def lut(fn, s_in, s_out):
-    """255-entry table indexed by (x+127) for an INT8 input x"""
+    """Generate 255-entry lookup table for INT8 inputs."""
     xs = torch.arange(-127, 128, dtype=DT) * s_in
     return torch.clamp(rnd(fn(xs) / s_out), -127, 127).to(I64)
 
@@ -131,10 +110,10 @@ def build_spec(sd, qp, s_logit, soft_log2):
     return sp
 
 
-# =============================================================== 2. integer-only inference
+# 2. Integer-only inference
 
 def isqrt(v):
-    """exact floor(sqrt(v)), one result bit per step from the top (what an RTL unit would do)"""
+    """Hardware-like exact floor(sqrt(v))."""
     assert int(v.max()) < 2 ** 42
     r = torch.zeros_like(v)
     for b in range(20, -1, -1):
@@ -151,7 +130,6 @@ class IntBert:
     def __init__(self, sp):
         self.sp = sp
 
-    # -- kernels -------------------------------------------------------------------
     def lin(self, x, s, lo, hi, name):
         acc = x @ s["W"].T + s["b"]
         if self.audit is not None:
@@ -161,12 +139,12 @@ class IntBert:
 
     def ln(self, x, c, name):
         N = x.shape[-1]
-        mean = (x.sum(-1, keepdim=True) + (N >> 1)) >> 7              # N = 128
+        mean = (x.sum(-1, keepdim=True) + (N >> 1)) >> 7
         d = x - mean
         var = ((d * d).sum(-1, keepdim=True) + (N >> 1)) >> 7
         self._note(name + ".var", var)
         std = torch.clamp(isqrt(var), min=1)
-        n = torch.div(d << F_LN, std, rounding_mode="trunc")          # |n| has F_LN fraction bits
+        n = torch.div(d << F_LN, std, rounding_mode="trunc")
         self._note(name + ".norm", n)
         tot = F_LN + c["SH"]
         if self.audit is not None:
@@ -174,8 +152,8 @@ class IntBert:
         return torch.clamp((n * c["Mc"] + c["Bc"] + (1 << (tot - 1))) >> tot, -127, 127)
 
     def softmax(self, sc, c, name):
-        xi = sc - sc.max(-1, keepdim=True).values                     # <= 0
-        z = torch.div(-xi, c["ln2"], rounding_mode="floor")           # x = -z*ln2 + p
+        xi = sc - sc.max(-1, keepdim=True).values
+        z = torch.div(-xi, c["ln2"], rounding_mode="floor")
         p = xi + z * c["ln2"]
         poly = (p + c["b"]) ** 2 + c["c"]
         self._note(name + ".poly", poly)
@@ -186,7 +164,6 @@ class IntBert:
         sh = RECIP - SM_OUT
         return torch.clamp((e * factor + (1 << (sh - 1))) >> sh, 0, 2 ** SM_OUT - 1)
 
-    # -- bookkeeping ---------------------------------------------------------------
     def _note(self, name, t):
         if self.audit is not None:
             self.audit[name] = max(self.audit.get(name, 0), int(t.abs().max()))
@@ -198,7 +175,6 @@ class IntBert:
             self.taps[name] = t.clone()
         return t
 
-    # -- the network ---------------------------------------------------------------
     def forward(self, ids, taps=None, audit=None):
         self.taps, self.audit = taps, audit
         sp, n = self.sp, ids.numel()
@@ -246,7 +222,7 @@ class IntBert:
         return self._tap("logits", self.lin(t, sp["cls"], -32767, 32767, "cls"))[0]
 
 
-# =============================================================== 3. slow independent twin (plain Python ints)
+# 3. Slow independent twin (Python ints for verification)
 
 def _c(v, lo, hi):
     return max(lo, min(hi, v))
@@ -269,7 +245,7 @@ def py_ln(row, c):
     out = []
     for i, dv in enumerate(dd):
         q = (abs(dv) << F_LN) // std
-        nrm = q if dv >= 0 else -q                                    # truncate toward zero
+        nrm = q if dv >= 0 else -q
         out.append(_c((nrm * Mc[i] + Bc[i] + (1 << (tot - 1))) >> tot, -127, 127))
     return out
 
@@ -333,7 +309,7 @@ def py_forward(sp, ids):
 
 
 def kernel_tests(sp):
-    """vectorised kernels vs plain-python on random data with realistic ranges"""
+    """Test vectorised kernels vs plain-python on random data."""
     m, g = IntBert(sp), torch.Generator().manual_seed(7)
     m.taps = m.audit = None
     d = sp["layers"][0]
@@ -354,7 +330,7 @@ def kernel_tests(sp):
     print("[test] kernels (layernorm, softmax, rescale): vectorised == plain python on 200 random trials")
 
 
-# =============================================================== 4. audit + export
+# 4. Audit and Export
 
 def bits_needed(maxabs, signed=True):
     return int(maxabs).bit_length() + (1 if signed else 0)
@@ -431,12 +407,9 @@ def export(sp, out, vec_taps, vec_meta, audit):
             key = name.split(".")[-1]
             b = 16 if key in widths and widths[key] == 16 else 8
             (sd_ / f"{name}.mem").write_text(hexw(t.numpy(), b))
-    man["_vectors"] = dict(dir="vectors/sN", note="flat row-major dumps of every stage; tokens in ids.mem "
-                           "(16-bit); probs unsigned 8-bit, others signed two's complement")
+    man["_vectors"] = dict(dir="vectors/sN", note="flat row-major dumps of every stage")
     (out / "manifest.json").write_text(json.dumps(man, indent=1))
 
-
-# =============================================================== driver
 
 def main():
     ap = argparse.ArgumentParser()
@@ -454,7 +427,7 @@ def main():
     val, cal = ptq.encode(tok, val_rows), ptq.encode(tok, cal_rows)
     sd = {k: v.to(DT) for k, v in load_file(str(mdir / "model.safetensors")).items()}
 
-    print("== step 1: calibrate (float model on 2000 train sentences) and build the integer spec")
+    print("== step 1: calibrate and build the integer spec")
     rec = ptq.Rec()
     fm = ptq.Model(sd, rec=rec)
     for ids, _ in cal:
@@ -466,7 +439,7 @@ def main():
     print(f"   done. logit grid step = {s_logit:.2e}; layer-0 query multiplier M={int(sp['layers'][0]['q']['M'][0])}, "
           f"SH={sp['layers'][0]['q']['SH']}")
 
-    print("== step 2: cross-check the integer model against the slow plain-Python twin")
+    print("== step 2: cross-check the integer model against plain-Python twin")
     kernel_tests(sp)
     model = IntBert(sp)
     short = sorted(range(len(val)), key=lambda i: len(val[i][0]))[:3]
@@ -481,7 +454,7 @@ def main():
         print(f"   sentence {i} ({len(ids)} tokens): every compared stage identical "
               f"({', '.join(tp)}) -> logits {taps['logits'][0].tolist()}")
 
-    print("== step 3: run all 872 validation sentences through the integer model")
+    print("== step 3: run all validation sentences through the integer model")
     hf = BertForSequenceClassification.from_pretrained(mdir).eval()
     hf_lg = torch.cat([hf(input_ids=i[None]).logits for i, _ in val]).to(DT)
     labels = torch.tensor([y for _, y in val])
@@ -510,7 +483,7 @@ def main():
     print(f"   mean |logit difference| vs FP32 {(deq - hf_lg).abs().mean().item():.4f}, "
           f"vs fake-quant {(deq - fq_lg).abs().mean().item():.4f}")
 
-    print("== step 4: widest value seen at each point -> bits needed (signed)")
+    print("== step 4: calculate required bitwidths")
     lines = []
     for k in sorted(audit):
         lines.append(f"{k:<24s} max |v| = {audit[k]:>14d}   signed bits = {bits_needed(audit[k]):>3d}")
@@ -522,7 +495,7 @@ def main():
     Path(a.out_dir).mkdir(parents=True, exist_ok=True)
     (Path(a.out_dir) / "bitwidths.txt").write_text("\n".join(lines) + "\n")
 
-    print("== step 5: export for Vivado")
+    print("== step 5: export for hardware synthesis")
     vt = [kept[i] for i in pick_ids]
     vm = [dict(val_index=i, n=len(val[i][0]), label=val[i][1], sentence=val_rows[i]["sentence"],
                ids=val[i][0].tolist(), int_pred=int(pred[i]), fp32_pred=int(hf_lg[i].argmax()),
