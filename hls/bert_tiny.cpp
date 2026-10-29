@@ -31,6 +31,8 @@ static inline int64_t rq(int64_t acc, int64_t M, int SH, int64_t lo, int64_t hi)
 
 // multiply-accumulates per clock in dense(); must divide 128 and be a multiple of 8. The arrays that dense() reads
 // (h, ctx, a, g, t) are split into LANES banks below, so every lane has its own memory port.
+// Some Vitis HLS versions do not expand macros inside #pragma lines, so the pragmas below write the number 32 (and 64 for
+// HDIM, and the m_axi depths) literally: change them together with LANES.
 #define LANES 32
 
 // dense layer: y = rq(x*W^T + b), W row-major [OUT][K], per-output-channel multiplier M[o]
@@ -41,7 +43,7 @@ static void dense(const int8_t x[N_MAX][K], int rows, const uint64_t *W, const i
 #pragma HLS INLINE off
   static_assert(LANES % 8 == 0 && K % LANES == 0, "LANES must be a multiple of 8 and divide every K (128 and 512)");
   int8_t w_row[K];
-#pragma HLS ARRAY_PARTITION variable = w_row cyclic factor = LANES dim = 1
+#pragma HLS ARRAY_PARTITION variable = w_row cyclic factor = 32 dim = 1
 
   for (int o = 0; o < OUT; o++) {
     int32_t b_o = b[o];
@@ -54,7 +56,7 @@ static void dense(const int8_t x[N_MAX][K], int rows, const uint64_t *W, const i
     // all tokens in ONE pipelined loop (t = token * K/LANES + weight group), so the pipeline never drains between tokens
     int32_t acc = 0;
     for (int t = 0; t < rows * (K / LANES); t++) {
-#pragma HLS LOOP_TRIPCOUNT min = K / LANES max = 64 * (K / LANES) avg = 25 * (K / LANES)
+#pragma HLS LOOP_TRIPCOUNT min = K / 32 max = 64 * (K / 32) avg = 25 * (K / 32)
 #pragma HLS PIPELINE II = 1
       const int i = t / (K / LANES), kk = t % (K / LANES);
       int32_t s = (kk == 0) ? b_o : acc;   // new token: start from the bias
@@ -216,11 +218,11 @@ static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, con
 
 #pragma HLS ARRAY_PARTITION variable = q cyclic factor = 8 dim = 2
 #pragma HLS ARRAY_PARTITION variable = k cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = v cyclic factor = HDIM dim = 2
-#pragma HLS ARRAY_PARTITION variable = ctx cyclic factor = LANES dim = 2
-#pragma HLS ARRAY_PARTITION variable = a cyclic factor = LANES dim = 2
+#pragma HLS ARRAY_PARTITION variable = v cyclic factor = 64 dim = 2
+#pragma HLS ARRAY_PARTITION variable = ctx cyclic factor = 32 dim = 2
+#pragma HLS ARRAY_PARTITION variable = a cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = u cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = g cyclic factor = LANES dim = 2
+#pragma HLS ARRAY_PARTITION variable = g cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = y cyclic factor = 8 dim = 2
 #pragma HLS ARRAY_PARTITION variable = res cyclic factor = 8 dim = 2
 
@@ -262,12 +264,12 @@ static void encoder_layer(int l, const LayerCfg &c, int n, const int8_t *w8, con
 // ---------------------------------------------------------------------------------------------
 void bert_tiny(const int16_t token_ids[N_MAX], int n, const int8_t *w8, const uint64_t *w64, const int32_t *p32,
                int16_t logits[2]) {
-#pragma HLS INTERFACE m_axi port = w8 offset = slave bundle = gmem0 max_widen_bitwidth = 64 depth = BERT_W8_SIZE
-#pragma HLS INTERFACE m_axi port = w64 offset = slave bundle = gmem2 depth = BERT_W8_SIZE / 8
-#pragma HLS INTERFACE m_axi port = p32 offset = slave bundle = gmem1 max_widen_bitwidth = 64 depth = BERT_P32_SIZE
+#pragma HLS INTERFACE m_axi port = w8 offset = slave bundle = gmem0 max_widen_bitwidth = 64 depth = 4383232
+#pragma HLS INTERFACE m_axi port = w64 offset = slave bundle = gmem2 depth = 547904
+#pragma HLS INTERFACE m_axi port = p32 offset = slave bundle = gmem1 max_widen_bitwidth = 64 depth = 6151
   static int8_t h[N_MAX][HID];
   static int16_t x[N_MAX][HID];
-#pragma HLS ARRAY_PARTITION variable = h cyclic factor = LANES dim = 2
+#pragma HLS ARRAY_PARTITION variable = h cyclic factor = 32 dim = 2
 #pragma HLS ARRAY_PARTITION variable = x cyclic factor = 8 dim = 2
 
   // embeddings: word + position + token-type(0), each INT8 with its own scale, onto one INT16 grid
@@ -292,7 +294,7 @@ void bert_tiny(const int16_t token_ids[N_MAX], int n, const int8_t *w8, const ui
   static int8_t pre[N_MAX][HID], t[N_MAX][HID];
   static int16_t lg[N_MAX][2];
 #pragma HLS ARRAY_PARTITION variable = pre cyclic factor = 8 dim = 2
-#pragma HLS ARRAY_PARTITION variable = t cyclic factor = LANES dim = 2
+#pragma HLS ARRAY_PARTITION variable = t cyclic factor = 32 dim = 2
   dense<HID, HID, int8_t>(h, 1, w64 + POOL.w / 8, p32 + POOL.b, p32 + POOL.m, POOL.SH, -127, 127, pre);
   TAP2("pool_pre", pre, 1);
   for (int c = 0; c < HID; c++) {
