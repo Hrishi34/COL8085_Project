@@ -1,13 +1,4 @@
-"""Download gokuls/BERT-tiny-sst2 + SST-2 and convert the weights to safetensors.
-
-Usage: python -I fetch.py MODEL_RAW_DIR MODEL_DIR DATA_DIR
-  MODEL_RAW_DIR, DATA_DIR must not exist yet (downloads land in fresh directories).
-  MODEL_DIR gets the converted safetensors model + tokenizer files.
-
-The checkpoint only ships pytorch_model.bin (a pickle). It is loaded with
-torch.load(weights_only=True), which restricts what the unpickler may execute,
-and re-saved as safetensors. training_args.bin (also a pickle) is never fetched.
-"""
+"""Download BERT-tiny and SST-2, converting legacy pickle weights to safetensors."""
 import json
 import random
 import shutil
