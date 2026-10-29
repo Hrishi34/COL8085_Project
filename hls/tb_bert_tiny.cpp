@@ -1,8 +1,5 @@
-// Testbench: loads the exported .mem files, then checks bert_tiny() against the Python reference.
-//   check 1: 6 test sentences, EVERY stage compared with the exported expected values
-//   check 2: all 872 SST-2 validation sentences, logits compared exactly
-// usage: tb_bert_tiny <path to bert_tiny_int/hw_export>      exit code 0 = everything matched
-//        tb_bert_tiny <path to hw_export> <0..5>             only that one test sentence, only its 2 logits (for cosim)
+// Testbench for bert_tiny
+// Usage: tb_bert_tiny <hw_export_dir> [sentence_idx]
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -14,7 +11,7 @@
 #include "bert_layout.h"
 #include "bert_tiny.h"
 
-// read a .mem file (one hex value per line, two's complement of `bits`) into integers
+// Load hex values from .mem file
 static bool read_mem(const std::string &path, int bits, bool is_signed, std::vector<int64_t> &out) {
   std::ifstream f(path.c_str());
   if (!f) return false;
@@ -31,14 +28,14 @@ static bool read_mem(const std::string &path, int bits, bool is_signed, std::vec
 int main(int argc, char **argv) {
   const std::string root = argc > 1 ? argv[1] : "../bert_tiny_int/hw_export";
   if ((-5 >> 1) != -3 || (-7 / 2) != -3) {
-    std::printf("FAIL: this compiler's >> or / on negative ints does not match the spec\n");
+    std::printf("FAIL: compiler shift/division mismatch\n");
     return 1;
   }
 
-  // ---- load weights into the two memories ----
-  static_assert(BERT_W8_SIZE % 8 == 0, "bert_layout.h is out of date: rerun bert_tiny_int/gen_hls_files.py");
+  // Load weights and parameters
+  static_assert(BERT_W8_SIZE % 8 == 0, "bert_layout.h out of date");
   std::vector<int8_t> w8(BERT_W8_SIZE);
-  const uint64_t *w64 = (const uint64_t *)w8.data();   // the same memory seen as 64-bit words (the weight port)
+  const uint64_t *w64 = (const uint64_t *)w8.data();
   std::vector<int32_t> p32(BERT_P32_SIZE);
   std::vector<int64_t> tmp;
   for (int i = 0; i < LAYOUT_COUNT; i++) {
@@ -49,7 +46,7 @@ int main(int argc, char **argv) {
     }
     const std::string nm = e.name;
     if (e.target == 0 && nm.compare(nm.size() - 2, 2, "_w") == 0 && e.off % 8 != 0) {
-      std::printf("FAIL: weight matrix %s starts at byte %ld, not a multiple of 8: rerun gen_hls_files.py\n", e.name, e.off);
+      std::printf("FAIL: weight %s not 8-byte aligned\n", e.name);
       return 1;
     }
     for (long k = 0; k < e.count; k++) {
@@ -59,8 +56,7 @@ int main(int argc, char **argv) {
   }
   std::printf("loaded %d arrays: w8 %ld bytes, p32 %ld words\n", LAYOUT_COUNT, (long)BERT_W8_SIZE, (long)BERT_P32_SIZE);
 
-  // ---- single-sentence mode (second argument = 0..5): ONE call of bert_tiny, only the 2 logits are checked.
-  // This is what C/RTL cosimulation needs: every call is re-run in the (slow) RTL simulator.
+  // Single-sentence mode for RTL cosim
   if (argc > 2) {
     const int s = std::atoi(argv[2]);
     const std::string dir = root + "/vectors/s" + std::to_string(s);
@@ -74,13 +70,14 @@ int main(int argc, char **argv) {
     for (size_t j = 0; j < ids.size(); j++) tok[j] = (int16_t)ids[j];
     bert_tiny(tok, (int)ids.size(), w8.data(), w64, p32.data(), logits);
     const bool ok1 = logits[0] == expect[0] && logits[1] == expect[1];
-    std::printf("single sentence s%d: n=%zu logits=[%d, %d] expected=[%d, %d]\n", s, ids.size(), logits[0], logits[1],
-                (int)expect[0], (int)expect[1]);
-    std::printf("%s\n", ok1 ? "PASS: logits match the Python reference" : "FAIL: logits differ from the Python reference");
+    std::printf("sentence s%d (n=%zu): final logits = [%d, %d], expected = [%d, %d] -> %s\n",
+                s, ids.size(), logits[0], logits[1], (int)expect[0], (int)expect[1],
+                logits[1] > logits[0] ? "POSITIVE (1)" : "NEGATIVE (0)");
+    std::printf("%s\n", ok1 ? "PASS: logits match reference" : "FAIL: logits mismatch");
     return ok1 ? 0 : 1;
   }
 
-  // ---- check 1: stage-by-stage on the 6 test sentences ----
+  // Stage-by-stage verification on the 6 debug sentences
   std::vector<std::string> stages;
   stages.push_back("emb_sum");
   stages.push_back("emb_out");
@@ -94,6 +91,8 @@ int main(int argc, char **argv) {
 
   int bad = 0;
   long compared = 0;
+  int16_t last_logits[2] = {0, 0};
+
   for (int s = 0;; s++) {
     const std::string dir = root + "/vectors/s" + std::to_string(s);
     std::vector<int64_t> ids;
@@ -101,6 +100,9 @@ int main(int argc, char **argv) {
     int16_t tok[N_MAX] = {0}, logits[2];
     for (size_t j = 0; j < ids.size(); j++) tok[j] = (int16_t)ids[j];
     bert_tiny(tok, (int)ids.size(), w8.data(), w64, p32.data(), logits);
+    last_logits[0] = logits[0];
+    last_logits[1] = logits[1];
+
     int stage_bad = 0;
     for (size_t k = 0; k < stages.size(); k++) {
       std::ifstream probe((dir + "/" + stages[k] + ".mem").c_str());
@@ -114,7 +116,7 @@ int main(int argc, char **argv) {
       bool same = got.size() == exp.size();
       for (size_t i = 0; same && i < exp.size(); i++) same = (got[i] == exp[i]);
       if (!same) {
-        if (stage_bad++ == 0) std::printf("  s%d: first differing stage is %s\n", s, stages[k].c_str());
+        if (stage_bad++ == 0) std::printf("  s%d: first mismatch at %s\n", s, stages[k].c_str());
         bad++;
       }
       compared += (long)exp.size();
@@ -123,7 +125,7 @@ int main(int argc, char **argv) {
                 stage_bad ? "MISMATCH" : "all stages match");
   }
 
-  // ---- check 2: all validation sentences ----
+  // Full SST-2 validation check
   std::ifstream reg((root + "/regression/val_logits.txt").c_str());
   int total = 0, mism = 0, correct = 0;
   std::string line;
@@ -140,16 +142,20 @@ int main(int argc, char **argv) {
     int e0, e1;
     ss >> e0 >> e1;
     bert_tiny(tok, n, w8.data(), w64, p32.data(), logits);
+    last_logits[0] = logits[0];
+    last_logits[1] = logits[1];
     total++;
     if (logits[0] != e0 || logits[1] != e1) {
-      if (mism++ < 5) std::printf("  sentence %d: got [%d,%d] expected [%d,%d]\n", idx, logits[0], logits[1], e0, e1);
+      if (mism++ < 5) std::printf("  sentence %d: got [%d, %d] expected [%d, %d]\n", idx, logits[0], logits[1], e0, e1);
     }
     correct += ((logits[1] > logits[0] ? 1 : 0) == label);
   }
-  std::printf("validation set: %d sentences, %d logit mismatches, accuracy %.2f%%\n", total, mism,
+  std::printf("last logits: [%d, %d] (%s)\n", last_logits[0], last_logits[1],
+              last_logits[1] > last_logits[0] ? "POSITIVE" : "NEGATIVE");
+  std::printf("validation set: %d sentences, %d mismatches, accuracy %.2f%%\n", total, mism,
               total ? 100.0 * correct / total : 0.0);
 
   const bool ok = bad == 0 && total > 0 && mism == 0;
-  std::printf("%s (%ld stage values compared)\n", ok ? "PASS: bit-exact match with the Python reference" : "FAIL", compared);
+  std::printf("%s (%ld stage values compared)\n", ok ? "PASS: bit-exact match" : "FAIL", compared);
   return ok ? 0 : 1;
 }
