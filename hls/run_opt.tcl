@@ -15,7 +15,7 @@ open_solution -reset sol2_pragmas -flow_target vivado
 set part "xcu250-figd2104-2L-e"
 if {[info exists ::env(PART)]} { set part $::env(PART) }
 set_part $part
-create_clock -period 10 -name default
+create_clock -period 5 -name default
 
 # 1. Run C-Simulation to prove the pragmas are 100% bit-exact
 csim_design -argv "$export_dir"
