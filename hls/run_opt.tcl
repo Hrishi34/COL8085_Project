@@ -1,6 +1,6 @@
 # run_opt.tcl - C-Sim and Synthesis for Stage 1 (Pragmas Only)
 set hls_dir    [file dirname [file normalize [info script]]]
-set export_dir [file normalize "$hls_dir/../bert_tiny_int/hw_export"]
+set export_dir [file normalize "$hls_dir/../misc/hw_export"]
 
 # ADD -reset HERE to clear out old baseline files
 open_project -reset bert_tiny_prj
