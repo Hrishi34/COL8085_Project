@@ -1,21 +1,4 @@
-"""Feasibility study: how much accuracy does an integer-only BERT-tiny lose on SST-2?
-
-Usage: python -I ptq.py --model-dir DIR --data-dir DIR [--pct 99.99] [--soft-s-log2 -8]
-
-Everything runs in float64 as a *fake-quant* simulation: tensors are rounded onto
-INT8 / INT16 grids at the points where the hardware would store them. The three
-non-matmul kernels are real integer algorithms (int64 arithmetic), so their
-approximation error is the real thing:
-  * softmax : row-max subtraction, 2^-z * poly(p) exponential (I-BERT style), one
-              reciprocal per row, 8-bit probabilities
-  * layernorm: integer mean / variance / floor-sqrt / divide, per-channel dyadic gamma
-  * gelu, tanh: lookup tables (256 entries for an INT8 input) -> evaluating the float
-              function on the INT8 grid and rounding the result is exactly a LUT
-This tells us whether INT8 BERT-tiny is viable. It is NOT yet the bit-exact reference
-needed for the demo (that one must be pure integer, incl. requantization multipliers).
-
-Ablation ladder (each row adds one thing): fp64 -> w8 -> +a8 -> +isoftmax / +iln -> full.
-"""
+"""Post-Training Quantization feasibility study for integer-only BERT-tiny."""
 import argparse
 import json
 import math
@@ -37,10 +20,9 @@ EMB = ["bert.embeddings.word_embeddings.weight",
        "bert.embeddings.token_type_embeddings.weight"]
 SIXTEEN_BIT = ("emb_sum", ".res1", ".res2")
 
-# ---------------------------------------------------------------- quantization helpers
 
 def rnd(x):
-    return torch.floor(x + 0.5)  # round half up, as a hardware adder would
+    return torch.floor(x + 0.5)
 
 
 def fq(x, scale, bits, signed=True):
@@ -51,51 +33,46 @@ def fq(x, scale, bits, signed=True):
     return torch.clamp(rnd(x / scale), lo, hi) * scale
 
 
-def quant_rows(Wm):  # per-output-channel symmetric INT8; Wm is (out, in)
+def quant_rows(Wm):
     s = torch.clamp(Wm.abs().amax(dim=1, keepdim=True) / 127, min=1e-12)
     return fq(Wm, s, 8)
 
 
-def quant_table(T):  # per-tensor INT8 for embedding tables
+def quant_table(T):
     return fq(T, T.abs().max() / 127, 8)
 
 
-# ---------------------------------------------------------------- integer kernels
-
 def isqrt(v):
-    """exact floor(sqrt(v)) for non-negative int64 tensors"""
+    """Exact floor(sqrt(v)) for non-negative int64 tensors."""
     s = torch.sqrt(v.to(DT)).floor().long()
     s = torch.where((s + 1) * (s + 1) <= v, s + 1, s)
     return torch.where(s * s > v, s - 1, s)
 
 
-_A = 0.35815147                      # exp(p) ~ a (p + b)^2 + c on (-ln2, 0]
+_A = 0.35815147
 _B = 0.96963238 / (2 * _A)
 _C = 1.0 - _A * _B * _B
 
 
 def int_softmax(x, S, in_bits=16, out_bits=8, recip_bits=40):
-    """softmax over the last dim. x: real scores. S: input grid step (INT16 input).
-    Returns probabilities p/2^out_bits (p in 0..2^out_bits-1)."""
     qmax = 2 ** (in_bits - 1) - 1
     xi = torch.clamp(rnd(x / S), -qmax, qmax).long()
-    xi = xi - xi.max(dim=-1, keepdim=True).values            # <= 0
+    xi = xi - xi.max(dim=-1, keepdim=True).values
     ln2 = int(math.floor(math.log(2) / S))
     b_i = int(math.floor(_B / S))
     c_i = int(math.floor(_C / (_A * S * S)))
-    z = torch.div(-xi, ln2, rounding_mode="floor")           # x = -z*ln2 + p
-    p = xi + z * ln2                                         # p in (-ln2, 0]
-    poly = (p + b_i) ** 2 + c_i                              # exp(p) * 2^k, k set by S
-    e = torch.clamp(poly >> torch.clamp(z, max=30), min=0)   # * 2^-z
+    z = torch.div(-xi, ln2, rounding_mode="floor")
+    p = xi + z * ln2
+    poly = (p + b_i) ** 2 + c_i
+    e = torch.clamp(poly >> torch.clamp(z, max=30), min=0)
     es = e.sum(dim=-1, keepdim=True)
-    factor = torch.div(torch.tensor(1 << recip_bits), es, rounding_mode="floor")  # 1 divide / row
+    factor = torch.div(torch.tensor(1 << recip_bits), es, rounding_mode="floor")
     sh = recip_bits - out_bits
     pi = torch.clamp((e * factor + (1 << (sh - 1))) >> sh, 0, 2 ** out_bits - 1)
     return pi.to(DT) / 2 ** out_bits
 
 
 def int_layernorm(x, s_in, gamma, beta, s_out, F=12, mbits=16, in_bits=16):
-    """x: real values lying on the INT16 grid s_in. Returns INT8-grid output * s_out."""
     qmax = 2 ** (in_bits - 1) - 1
     xi = torch.clamp(rnd(x / s_in), -qmax, qmax).long()
     N = xi.shape[-1]
@@ -105,8 +82,8 @@ def int_layernorm(x, s_in, gamma, beta, s_out, F=12, mbits=16, in_bits=16):
     d = xi - mean
     var = ((d * d).sum(-1, keepdim=True) + (N >> 1)) >> sh
     std = torch.clamp(isqrt(var), min=1)
-    n = torch.div(d << F, std, rounding_mode="trunc")        # normalised, F fractional bits
-    G = gamma / s_out                                        # per-channel multiplier
+    n = torch.div(d << F, std, rounding_mode="trunc")
+    G = gamma / s_out
     gmax = G.abs().max().item()
     SH = mbits - 1 - math.ceil(math.log2(gmax))
     if gmax * 2.0 ** SH >= 2 ** (mbits - 1):
@@ -127,8 +104,6 @@ def float_ln(x, g, b):
 def gelu(x):
     return x * 0.5 * (1.0 + torch.erf(x / math.sqrt(2.0)))
 
-
-# ---------------------------------------------------------------- calibration recorder
 
 class Rec:
     def __init__(self):
@@ -156,8 +131,6 @@ class Rec:
                 info[name] = (mx, pv, 8)
         return out, info
 
-
-# ---------------------------------------------------------------- the model
 
 class Model:
     def __init__(self, sd, w8=False, a8=False, isoft=False, iln=False, qp=None, rec=None,
@@ -208,7 +181,7 @@ class Model:
             k = self.tq(f"l{l}.k", self.lin(h, p + "attention.self.key"))
             v = self.tq(f"l{l}.v", self.lin(h, p + "attention.self.value"))
             qh, kh, vh = (t.view(n, NH, HD).transpose(0, 1) for t in (q, k, v))
-            s = qh @ kh.transpose(1, 2) / math.sqrt(HD)       # 1/8: a shift in hardware
+            s = qh @ kh.transpose(1, 2) / math.sqrt(HD)
             if self.rec is not None:
                 self.rec.add(f"l{l}.scores", s)
             ctx = (self.softmax(s) @ vh).transpose(0, 1).reshape(n, H)
@@ -217,18 +190,16 @@ class Model:
             r = self.tq(f"l{l}.res1", h + y, 16)
             a = self.ln(r, p + "attention.output.LayerNorm", f"l{l}.res1", f"l{l}.ln1")
             u = self.tq(f"l{l}.ffn1", self.lin(a, p + "intermediate.dense"))
-            g = self.tq(f"l{l}.gelu", gelu(u))                # LUT in hardware
+            g = self.tq(f"l{l}.gelu", gelu(u))
             y2 = self.lin(g, p + "output.dense")
             r2 = self.tq(f"l{l}.res2", a + y2, 16)
             h = self.ln(r2, p + "output.LayerNorm", f"l{l}.res2", f"l{l}.ln2")
         pre = self.tq("pool_pre", self.lin(h[:1], "bert.pooler.dense"))
-        t = torch.tanh(pre)                                   # LUT in hardware
+        t = torch.tanh(pre)
         if self.a8 and self.rec is None:
             t = fq(t, 1 / 127, 8)
         return self.lin(t, "classifier")[0]
 
-
-# ---------------------------------------------------------------- driver
 
 def self_tests():
     assert (torch.tensor([-5]) >> 1).item() == -3, "right shift is not arithmetic"
@@ -240,7 +211,7 @@ def self_tests():
     err = (int_softmax(sc, 2.0 ** -8) - torch.softmax(sc, -1)).abs().max().item()
     print(f"[test] int_softmax max abs prob error vs float: {err:.4f} (8-bit LSB = {2**-8:.4f})")
     x = torch.randn(30, 128, generator=g, dtype=DT)
-    x[:, 5] *= 12                                              # an outlier channel
+    x[:, 5] *= 12
     gam, bet = torch.rand(128, generator=g, dtype=DT) + 0.5, torch.randn(128, generator=g, dtype=DT) * 0.2
     s_in = x.abs().max().item() / 32767
     xq = fq(x, s_in, 16)
@@ -265,7 +236,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--data-dir", required=True)
-    ap.add_argument("--pct", type=float, default=99.99, help="percentile for INT8 activation scales")
+    ap.add_argument("--pct", type=float, default=99.99, help="INT8 activation scales percentile")
     ap.add_argument("--soft-s-log2", type=int, default=-8, help="softmax input grid step = 2^this")
     ap.add_argument("--out", default=None, help="write results json here")
     a = ap.parse_args()
