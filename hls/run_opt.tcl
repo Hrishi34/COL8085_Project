@@ -1,6 +1,6 @@
 # run_opt.tcl - C-Sim, C-Synthesis, and RTL Co-Simulation
 set hls_dir    [file dirname [file normalize [info script]]]
-set export_dir [file normalize "$hls_dir/../bert_tiny_int/hw_export"]
+set export_dir [file normalize "$hls_dir/../misc/hw_export"]
 
 if {![file exists $export_dir] && [file exists "$hls_dir/weights"]} {
     set export_dir "$hls_dir/weights"
