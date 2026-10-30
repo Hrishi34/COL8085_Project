@@ -26,7 +26,7 @@ static bool read_mem(const std::string &path, int bits, bool is_signed, std::vec
 }
 
 int main(int argc, char **argv) {
-  const std::string root = argc > 1 ? argv[1] : "../bert_tiny_int/hw_export";
+  const std::string root = argc > 1 ? argv[1] : "../misc/hw_export";
   if ((-5 >> 1) != -3 || (-7 / 2) != -3) {
     std::printf("FAIL: compiler shift/division mismatch\n");
     return 1;
